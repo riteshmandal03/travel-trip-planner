@@ -86,6 +86,22 @@ def execute(sql, params=()):
         conn.close()
 
 
+def delete_row(table, id_column, id_value):
+    execute(f"DELETE FROM {table} WHERE {id_column} = ?", (int(id_value),))
+
+
+def delete_trip_cascade(trip_id):
+    """Delete a trip and all its related participants and expenses."""
+    conn = get_conn()
+    try:
+        with conn:
+            conn.execute("DELETE FROM expenses WHERE trip_id = ?", (int(trip_id),))
+            conn.execute("DELETE FROM participants WHERE trip_id = ?", (int(trip_id),))
+            conn.execute("DELETE FROM trips WHERE trip_id = ?", (int(trip_id),))
+    finally:
+        conn.close()
+
+
 def trip_selector(label, key):
     """Dropdown of trips. Returns trip_id (int) or None if no trips exist."""
     trips = run_query("SELECT trip_id, trip_name, destination FROM trips ORDER BY trip_id")
@@ -130,10 +146,26 @@ def page_create_trip():
             st.success(f"Trip '{name}' created.")
 
     st.subheader("All trips")
-    st.dataframe(
-        run_query("SELECT * FROM trips ORDER BY trip_id DESC"),
-        use_container_width=True,
-    )
+    trips_df = run_query("SELECT * FROM trips ORDER BY trip_id DESC")
+    st.dataframe(trips_df, use_container_width=True)
+
+    # ---- Delete Trip ----
+    if not trips_df.empty:
+        st.subheader("Delete a Trip")
+        del_opts = {
+            int(r.trip_id): f"#{r.trip_id} - {r.trip_name} ({r.destination})"
+            for r in trips_df.itertuples()
+        }
+        del_id = st.selectbox(
+            "Select trip to delete (this also deletes its participants and expenses)",
+            list(del_opts.keys()),
+            format_func=lambda x: del_opts[x],
+            key="del_trip_sel",
+        )
+        if st.button("🗑️ Delete trip and all its data", type="primary"):
+            delete_trip_cascade(del_id)
+            st.success("Trip and all related data deleted.")
+            st.rerun()
 
 
 def page_add_participants():
@@ -167,13 +199,28 @@ def page_add_participants():
             st.success(f"{name} added.")
 
     st.subheader("Participants on this trip")
-    st.dataframe(
-        run_query(
-            "SELECT * FROM participants WHERE trip_id = ? ORDER BY participant_id",
-            (int(trip_id),),
-        ),
-        use_container_width=True,
+    parts_df = run_query(
+        "SELECT * FROM participants WHERE trip_id = ? ORDER BY participant_id",
+        (int(trip_id),),
     )
+    st.dataframe(parts_df, use_container_width=True)
+
+    # ---- Delete Participant ----
+    if not parts_df.empty:
+        del_p_opts = {
+            int(r.participant_id): f"{r.participant_name} ({r.usn})"
+            for r in parts_df.itertuples()
+        }
+        p_id = st.selectbox(
+            "Select participant to remove",
+            list(del_p_opts.keys()),
+            format_func=lambda x: del_p_opts[x],
+            key="del_part_sel",
+        )
+        if st.button("🗑️ Remove participant"):
+            delete_row("participants", "participant_id", p_id)
+            st.success("Participant removed.")
+            st.rerun()
 
 
 def page_record_expenses():
@@ -213,13 +260,28 @@ def page_record_expenses():
             st.success("Expense recorded.")
 
     st.subheader("Expenses for this trip")
-    st.dataframe(
-        run_query(
-            "SELECT * FROM expenses WHERE trip_id = ? ORDER BY expense_date DESC",
-            (int(trip_id),),
-        ),
-        use_container_width=True,
+    exp_df = run_query(
+        "SELECT * FROM expenses WHERE trip_id = ? ORDER BY expense_date DESC",
+        (int(trip_id),),
     )
+    st.dataframe(exp_df, use_container_width=True)
+
+    # ---- Delete Expense ----
+    if not exp_df.empty:
+        del_e_opts = {
+            int(r.expense_id): f"#{r.expense_id} - {r.expense_category} (Rs {r.amount})"
+            for r in exp_df.itertuples()
+        }
+        e_id = st.selectbox(
+            "Select expense to delete",
+            list(del_e_opts.keys()),
+            format_func=lambda x: del_e_opts[x],
+            key="del_exp_sel",
+        )
+        if st.button("🗑️ Delete expense"):
+            delete_row("expenses", "expense_id", e_id)
+            st.success("Expense deleted.")
+            st.rerun()
 
 
 def page_summary():
